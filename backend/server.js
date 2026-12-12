@@ -12,13 +12,41 @@ const appointmentRoutes = require("./routes/appointments");
 
 const app = express();
 
-const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+const rawOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+const allowedOrigins = rawOrigin
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
 
-app.use(cors({ origin: clientOrigin }));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("CORS origin not allowed"), false);
+    },
+  })
+);
 app.use(express.json());
+
+app.get("/", (req, res) => {
+  res.json({ status: "ok", service: "healthcare-operations-api" });
+});
 
 app.get("/api/v1/health", (req, res) => {
   res.json({ status: "ok", service: "healthcare-operations-api" });
+});
+
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    return next();
+  } catch (err) {
+    console.error("MongoDB connection error:", err.message);
+    return res.status(500).json({ message: "Database connection unavailable." });
+  }
 });
 
 app.use("/api/v1/auth", authRoutes);
@@ -38,8 +66,17 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 
-connectDB().then(() => {
-  app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT} (CORS origin: ${clientOrigin})`);
-  });
-});
+if (require.main === module) {
+  connectDB()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`Server running on port ${PORT} (CORS origins: ${allowedOrigins.join(", ")})`);
+      });
+    })
+    .catch((err) => {
+      console.error("Failed to start server:", err.message);
+      process.exit(1);
+    });
+}
+
+module.exports = app;
